@@ -1,0 +1,8 @@
+-r requirements.txt
+
+# Heavy optional AI dependencies (sentence-transformers + PyTorch).
+# Install only if you want local semantic embeddings with the real model:
+#   pip install -r requirements-ai.txt
+# On many systems PyTorch has a large download; a lightweight scikit-learn
+# fallback embedder keeps the application fully functional without it.
+sentence-transformers>=3.3

@@ -1,0 +1,27 @@
+# 2026
+*.py[cod]
+__pycache__/
+.venv/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# environment / secrets
+.env
+**/data/*.db
+**/data/*.key
+
+# frontend
+frontend/node_modules/
+frontend/dist/
+*.tsbuildinfo
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.log

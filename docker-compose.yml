@@ -1,0 +1,32 @@
+services:
+  backend:
+    build: ./backend
+    container_name: exam-backend
+    environment:
+      - ENVIRONMENT=development
+      - DATABASE_URL=sqlite:///./data/exam_assistant.db
+      - SECRET_KEY=change-me-in-production
+      - EMBEDDING_BACKEND=scikit          # offline fallback; see docs for sentence-transformers
+      - SPEECH_PROVIDER=google
+      - SUSPICIOUS_EVENT_THRESHOLD=3
+      - ADMIN_EMAIL=admin@example.com
+      - ADMIN_PASSWORD=admin123           # change before deploying!
+    volumes:
+      - ./backend/data:/app/data          # persist SQLite + fernet key
+    ports:
+      - "8000:8000"
+
+  frontend:
+    build: ./frontend
+    container_name: exam-frontend
+    depends_on:
+      - backend
+    ports:
+      - "5173:80"
+
+# Production notes:
+#  - set ENVIRONMENT=production, a strong SECRET_KEY and generated FERNET_KEY
+#  - switch DATABASE_URL to PostgreSQL for multi-instance deployments
+#  - install requirements-ai.txt and set EMBEDDING_BACKEND=sentence-transformers
+#  - server-side /speech/record requires PortAudio on the backend host
+#    (browser-based Web Speech API works anywhere)

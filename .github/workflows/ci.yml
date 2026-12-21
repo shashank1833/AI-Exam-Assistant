@@ -22,7 +22,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt -r requirements-dev.txt
       - name: Run automated & security tests
-        run: pytest tests -q
+        run: python -m pytest tests -q
       - name: Verify DB migrations & backup CLI
         run: |
           python -m app.db.migrations status

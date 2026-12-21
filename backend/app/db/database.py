@@ -84,10 +84,13 @@ class Base(DeclarativeBase):
 
 
 def get_db():
-    """FastAPI dependency yielding a scoped database session."""
+    """FastAPI dependency yielding a scoped database session with automatic rollback on error."""
     db: Session = SessionLocal()
     try:
         yield db
+    except Exception:
+        db.rollback()
+        raise
     finally:
         db.close()
 

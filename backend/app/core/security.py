@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import logging
+import threading
+import time
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -13,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.db.database import get_db
-from app.db.models import User
+from app.db.models import RevokedToken, User
 
 logger = logging.getLogger(__name__)
 
@@ -42,14 +45,68 @@ def verify_password(plain: str, hashed: str) -> bool:
         return False
 
 
+_REVOKED_TOKENS: dict[str, float] = {}
+_REVOKED_LOCK = threading.Lock()
+
+
+def revoke_token(jti: str, exp_timestamp: float | None = None, db: Session | None = None) -> None:
+    """Persist a JWT ID as revoked until its expiry timestamp."""
+    if not jti:
+        return
+    now = time.time()
+    expiry = exp_timestamp if exp_timestamp is not None else now + 86400.0
+    with _REVOKED_LOCK:
+        expired = [k for k, v in _REVOKED_TOKENS.items() if v < now]
+        for k in expired:
+            _REVOKED_TOKENS.pop(k, None)
+        _REVOKED_TOKENS[jti] = expiry
+
+    if db is not None:
+        _persist_revoked_jti(db, jti, expiry, now)
+
+
+def _persist_revoked_jti(db: Session, jti: str, expiry: float, now: float) -> None:
+    try:
+        db.query(RevokedToken).filter(RevokedToken.expires_at < now).delete(synchronize_session=False)
+        if db.get(RevokedToken, jti) is None:
+            db.add(RevokedToken(jti=jti, expires_at=expiry))
+        db.commit()
+    except Exception:
+        db.rollback()
+
+
+def is_token_revoked(jti: str | None, db: Session | None = None) -> bool:
+    if not jti:
+        return False
+    now = time.time()
+    with _REVOKED_LOCK:
+        exp = _REVOKED_TOKENS.get(jti)
+        if exp is not None:
+            if exp < now:
+                _REVOKED_TOKENS.pop(jti, None)
+            else:
+                return True
+    if db is not None:
+        row = db.get(RevokedToken, jti)
+        if row is not None:
+            if row.expires_at < now:
+                return False
+            with _REVOKED_LOCK:
+                _REVOKED_TOKENS[jti] = row.expires_at
+            return True
+    return False
+
+
 def create_access_token(subject: str | int, role: str, expires_minutes: int | None = None) -> str:
     settings = get_settings()
+    now = datetime.now(timezone.utc)
     claims: dict[str, Any] = {
         "sub": str(subject),
         "role": role,
-        "iat": datetime.now(timezone.utc),
+        "jti": str(uuid.uuid4()),
+        "iat": now,
     }
-    exp = datetime.now(timezone.utc) + timedelta(
+    exp = now + timedelta(
         minutes=expires_minutes or settings.ACCESS_TOKEN_EXPIRE_MINUTES
     )
     claims["exp"] = exp
@@ -77,6 +134,8 @@ def get_current_user(
     except jwt.PyJWTError as exc:
         logger.info("JWT validation failed: %s", exc.__class__.__name__)
         raise credentials_exc from exc
+    if is_token_revoked(payload.get("jti"), db=db):
+        raise credentials_exc
     user_id = payload.get("sub")
     if not user_id:
         raise credentials_exc

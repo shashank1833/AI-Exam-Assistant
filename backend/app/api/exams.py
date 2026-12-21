@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, get_current_user, require_admin
+from app.core.logging import audit_event
 from app.db.models import Exam, User
 from app.db.schemas import (
     ExamCreate,
@@ -13,6 +14,7 @@ from app.db.schemas import (
     exam_response,
 )
 from app.services.exam_service import (
+    ExamLockedError,
     ExamNotFoundError,
     create_exam,
     delete_exam,
@@ -75,7 +77,10 @@ def update_exam_by_id(
         exam = get_exam(db, exam_id)
     except ExamNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-    updated = update_exam(db, exam, data=payload.model_dump(exclude_unset=True))
+    try:
+        updated = update_exam(db, exam, data=payload.model_dump(exclude_unset=True))
+    except ExamLockedError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     return exam_response(updated)
 
 
@@ -90,4 +95,13 @@ def delete_exam_by_id(
         exam = get_exam(db, exam_id)
     except ExamNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-    delete_exam(db, exam)
+    try:
+        delete_exam(db, exam)
+    except ExamLockedError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    audit_event(
+        "admin.exam.delete",
+        actor_id=admin.id,
+        actor_email=admin.email,
+        target=f"exam:{exam_id}",
+    )

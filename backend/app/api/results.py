@@ -72,7 +72,10 @@ def admin_attempt_detail(
 ):
     """Detailed attempt review: answers, reference answers, AI scores,
     feedback and monitoring events."""
-    attempt = get_attempt(db, attempt_id)
+    try:
+        attempt = get_attempt(db, attempt_id)
+    except AttemptNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     evaluations_detail: list[AdminEvaluationDetail] = []
     for question in attempt.exam.questions:
         answer = (

@@ -13,12 +13,15 @@ export function Layout({ children, active }: { children: ReactNode; active?: str
 
   return (
     <div className="app-shell">
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
       <header className="topbar">
         <Link to={user?.role === "admin" ? "/admin" : "/"} className="brand">
-          <span className="brand-icon">📝</span>
+          <span className="brand-icon" aria-hidden="true">📝</span>
           <span>AI Exam Assistant</span>
         </Link>
-        <nav className="topnav">
+        <nav className="topnav" aria-label="Primary navigation">
           {user?.role === "admin" ? (
             <>
               <Link to="/admin" className={active === "dashboard" ? "active" : ""}>
@@ -47,7 +50,9 @@ export function Layout({ children, active }: { children: ReactNode; active?: str
           </button>
         </div>
       </header>
-      <main className="content">{children}</main>
+      <main id="main-content" className="content" tabIndex={-1}>
+        {children}
+      </main>
       <footer className="footer">
         AI-Powered Exam Assistant & Evaluation System &middot; FastAPI + React
       </footer>

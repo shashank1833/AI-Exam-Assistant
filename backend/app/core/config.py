@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440
     SECRETS_DIR: str = "secrets"
     FERNET_KEY: str = ""
-    FERNET_KEY_FILE: str = "secrets/fernet.key"
+    FERNET_KEY_FILE: str = "data/fernet.key"
     CORS_ORIGINS: str = "http://localhost:5173,http://localhost:3000"
     ENABLE_SECURITY_HEADERS: bool = True
     STRICT_TRANSPORT_SECURITY: bool = True
@@ -42,6 +42,7 @@ class Settings(BaseSettings):
 
     # Rate limiting
     RATE_LIMIT_ENABLED: bool = True
+    TRUST_PROXY_HEADERS: bool = False  # Only trust X-Forwarded-For behind a verified reverse proxy
     RATE_LIMIT_DEFAULT_PER_MINUTE: int = 300
     RATE_LIMIT_LOGIN_PER_MINUTE: int = 5
     RATE_LIMIT_REGISTER_PER_MINUTE: int = 3

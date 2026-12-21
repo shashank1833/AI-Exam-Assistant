@@ -61,6 +61,7 @@ export default function ExamTaking() {
   const currentRef = useRef(current);
   const saveTimer = useRef<number | null>(null);
   const lastSavedRef = useRef<number>(0);
+  const inFlightSaveRef = useRef<Promise<void> | null>(null);
 
   draftRef.current = draft;
   currentRef.current = current;
@@ -111,29 +112,38 @@ export default function ExamTaking() {
   }, [attempt]);
 
   // ------------------------------------------------------------------ autosave
-  const saveDraft = useCallback(async (): Promise<void> => {
+  const saveDraft = useCallback(async (force = false): Promise<void> => {
+    if (inFlightSaveRef.current) {
+      await inFlightSaveRef.current;
+    }
     const q = questions?.[currentRef.current];
     const text = draftRef.current;
     if (!attemptId || !q) return;
     const now = Date.now();
-    if (now - lastSavedRef.current < 500) return;
+    if (!force && now - lastSavedRef.current < 500) return;
     lastSavedRef.current = now;
     setSaveState("saving");
-    try {
-      const saved = await api.post<Answer>(`/attempts/${attemptId}/answers`, {
-        question_id: q.id,
-        answer_text: text,
-        answer_source: "typed",
-      });
-      setAnswers((prev) => {
-        const next = new Map(prev);
-        next.set(q.id, saved);
-        return next;
-      });
-      setSaveState("saved");
-    } catch {
-      setSaveState("error");
-    }
+    const task = (async () => {
+      try {
+        const saved = await api.post<Answer>(`/attempts/${attemptId}/answers`, {
+          question_id: q.id,
+          answer_text: text,
+          answer_source: "typed",
+        });
+        setAnswers((prev) => {
+          const next = new Map(prev);
+          next.set(q.id, saved);
+          return next;
+        });
+        setSaveState("saved");
+      } catch {
+        setSaveState("error");
+      } finally {
+        inFlightSaveRef.current = null;
+      }
+    })();
+    inFlightSaveRef.current = task;
+    await task;
   }, [attemptId, questions]);
 
   function scheduleSave() {
@@ -286,7 +296,11 @@ export default function ExamTaking() {
     if (!attemptId || submitting) return;
     setSubmitting(true);
     try {
-      await saveDraft();
+      if (saveTimer.current) {
+        window.clearTimeout(saveTimer.current);
+        saveTimer.current = null;
+      }
+      await saveDraft(true);
       await api.post(`/attempts/${attemptId}/submit`);
       navigate(`/results/${attemptId}`, { replace: true });
     } catch (e) {

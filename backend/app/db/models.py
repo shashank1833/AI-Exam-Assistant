@@ -17,11 +17,33 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    TypeDecorator,
     UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.database import Base
+from app.utils.encryption import encryption_service
+
+
+class EncryptedText(TypeDecorator):
+    """Transparently encrypts sensitive text columns at rest with Fernet."""
+
+    impl = Text
+    cache_ok = True
+
+    def process_bind_param(self, value: str | None, dialect) -> str | None:
+        if not value:
+            return value
+        return encryption_service.encrypt(value)
+
+    def process_result_value(self, value: str | None, dialect) -> str | None:
+        if not value:
+            return value
+        if not value.startswith("gAAAAA"):
+            # Backward compatibility for legacy unencrypted rows
+            return value
+        return encryption_service.decrypt(value)
 
 
 def utcnow() -> datetime:
@@ -70,7 +92,7 @@ class Question(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     exam_id: Mapped[int] = mapped_column(ForeignKey("exams.id", ondelete="CASCADE"), nullable=False, index=True)
     question_text: Mapped[str] = mapped_column(Text, nullable=False)
-    reference_answer: Mapped[str] = mapped_column(Text, default="")
+    reference_answer: Mapped[str] = mapped_column(EncryptedText, default="")
     marks: Mapped[float] = mapped_column(Float, nullable=False, default=5.0)
     # subjective now; design leaves room for "mcq" variants later
     question_type: Mapped[str] = mapped_column(String(20), nullable=False, default="subjective")
@@ -94,6 +116,7 @@ class Attempt(Base):
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, default="in_progress"
     )  # in_progress | submitted | expired
+    duration_minutes_snapshot: Mapped[int | None] = mapped_column(Integer, nullable=True)
     total_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -109,12 +132,20 @@ class Attempt(Base):
 
     @property
     def expires_at(self) -> datetime:
-        minutes = self.exam.duration_minutes if self.exam else 0
+        minutes = (
+            self.duration_minutes_snapshot
+            if self.duration_minutes_snapshot is not None
+            else (self.exam.duration_minutes if self.exam else 0)
+        )
         return self.started_at + timedelta(minutes=int(minutes or 0))
 
     @property
     def duration_seconds(self) -> int:
-        minutes = self.exam.duration_minutes if self.exam else 0
+        minutes = (
+            self.duration_minutes_snapshot
+            if self.duration_minutes_snapshot is not None
+            else (self.exam.duration_minutes if self.exam else 0)
+        )
         return int(minutes or 0) * 60
 
     @property
@@ -132,7 +163,7 @@ class Answer(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     attempt_id: Mapped[int] = mapped_column(ForeignKey("attempts.id", ondelete="CASCADE"), nullable=False)
     question_id: Mapped[int] = mapped_column(ForeignKey("questions.id", ondelete="CASCADE"), nullable=False)
-    answer_text: Mapped[str] = mapped_column(Text, default="")
+    answer_text: Mapped[str] = mapped_column(EncryptedText, default="")
     answer_source: Mapped[str] = mapped_column(String(20), nullable=False, default="typed")  # typed|voice
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
@@ -191,3 +222,12 @@ class Result(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     attempt: Mapped["Attempt"] = relationship(back_populates="result")
+
+
+class RevokedToken(Base):
+    """Persistent store of revoked JWT IDs so logout/refresh survives restarts and multiple workers."""
+
+    __tablename__ = "revoked_tokens"
+
+    jti: Mapped[str] = mapped_column(String(64), primary_key=True)
+    expires_at: Mapped[float] = mapped_column(Float, nullable=False, index=True)

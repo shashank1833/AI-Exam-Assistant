@@ -5,9 +5,11 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, get_current_user, require_admin
+from app.core.logging import audit_event
 from app.db.models import User
 from app.db.schemas import QuestionCreate, QuestionResponse, QuestionUpdate
 from app.services.exam_service import (
+    ExamLockedError,
     ExamNotFoundError,
     QuestionNotFoundError,
     create_question,
@@ -68,14 +70,17 @@ def add_question(
         exam = get_exam(db, exam_id)
     except ExamNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-    question = create_question(
-        db,
-        exam=exam,
-        question_text=payload.question_text,
-        reference_answer=payload.reference_answer,
-        marks=payload.marks,
-        question_type=payload.question_type,
-    )
+    try:
+        question = create_question(
+            db,
+            exam=exam,
+            question_text=payload.question_text,
+            reference_answer=payload.reference_answer,
+            marks=payload.marks,
+            question_type=payload.question_type,
+        )
+    except ExamLockedError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     return _question_response(question)
 
 
@@ -91,7 +96,10 @@ def update_existing_question(
         question = get_question(db, question_id)
     except QuestionNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-    updated = update_question(db, question, data=payload.model_dump(exclude_unset=True))
+    try:
+        updated = update_question(db, question, data=payload.model_dump(exclude_unset=True))
+    except ExamLockedError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     return _question_response(updated)
 
 
@@ -106,4 +114,13 @@ def delete_existing_question(
         question = get_question(db, question_id)
     except QuestionNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-    delete_question(db, question)
+    try:
+        delete_question(db, question)
+    except ExamLockedError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    audit_event(
+        "admin.question.delete",
+        actor_id=admin.id,
+        actor_email=admin.email,
+        target=f"question:{question_id}",
+    )

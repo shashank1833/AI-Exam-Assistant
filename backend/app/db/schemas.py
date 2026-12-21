@@ -177,10 +177,10 @@ class AnswerResponse(BaseModel):
 
 
 class EvaluationRequest(BaseModel):
-    question_text: str
-    reference_answer: str
-    candidate_answer: str
-    max_marks: float = Field(default=5.0, gt=0)
+    question_text: str = Field(min_length=1, max_length=5_000)
+    reference_answer: str = Field(max_length=10_000)
+    candidate_answer: str = Field(max_length=20_000)
+    max_marks: float = Field(default=5.0, gt=0, le=1000.0)
 
 
 class EvaluationResponse(BaseModel):
@@ -345,8 +345,8 @@ class AdminAttemptDetail(BaseModel):
 
 
 class EvaluationOverrideRequest(BaseModel):
-    marks_awarded: float = Field(ge=0.0)
-    note: str = ""
+    marks_awarded: float = Field(ge=0.0, le=1000.0)
+    note: str = Field(default="", max_length=1_000)
 
 
 def exam_response(exam) -> ExamResponse:

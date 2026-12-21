@@ -38,3 +38,27 @@ def setup_logging(level: str | None = None) -> None:
 
 def get_logger(name: str) -> logging.Logger:
     return logging.getLogger(name)
+
+
+_audit_logger = logging.getLogger("security.audit")
+
+
+def audit_event(
+    action: str,
+    *,
+    actor_id: int | str | None = None,
+    actor_email: str | None = None,
+    target: str | None = None,
+    outcome: str = "success",
+    detail: str | None = None,
+) -> None:
+    """Emit a structured security audit log without sensitive credentials or tokens."""
+    _audit_logger.info(
+        "AUDIT action=%s outcome=%s actor_id=%s actor_email=%s target=%s detail=%s",
+        action,
+        outcome,
+        actor_id if actor_id is not None else "-",
+        actor_email or "-",
+        target or "-",
+        detail or "-",
+    )

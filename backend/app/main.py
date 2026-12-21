@@ -4,8 +4,10 @@ from __future__ import annotations
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.api import (
@@ -19,11 +21,14 @@ from app.api import (
     results,
     speech,
 )
+from app.api.deps import require_admin
 from app.core.config import get_settings
 from app.core.logging import setup_logging
 from app.core.middleware import (
+    RequestLoggingMiddleware,
     RequestSizeLimitMiddleware,
     SecurityHeadersMiddleware,
+    app_metrics,
     sanitized_exception_handler,
 )
 from app.db import database
@@ -123,11 +128,30 @@ def _seed_demo_exam() -> None:
         pass
 
 
+def _validate_production_settings() -> None:
+    """Fail closed if insecure development defaults are active in production."""
+    settings = get_settings()
+    if not settings.is_production:
+        return
+    if settings.SECRET_KEY == "dev-secret-key-change-me-in-production" or len(settings.SECRET_KEY) < 32:
+        raise RuntimeError(
+            "SECRET_KEY must be set to a strong (>=32 char) random value in production."
+        )
+    if settings.ADMIN_PASSWORD == "admin123":
+        raise RuntimeError(
+            "ADMIN_PASSWORD must be changed from the default 'admin123' in production."
+        )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
+    _validate_production_settings()
     logger.info("Starting %s v%s (%s)", settings.APP_NAME, settings.APP_VERSION, settings.ENVIRONMENT)
+    from app.db.migrations import upgrade
+
     database.create_tables()
+    upgrade(database.engine)
     _seed_admin()
     _seed_demo_exam()
     yield
@@ -145,9 +169,9 @@ def create_app() -> FastAPI:
             "Answers, Evaluation, Speech, Monitoring and Results. Interactive docs at /docs."
         ),
         lifespan=lifespan,
-        openapi_url=f"{settings.API_PREFIX}/openapi.json",
-        docs_url="/docs",
-        redoc_url="/redoc",
+        openapi_url=None if settings.is_production else f"{settings.API_PREFIX}/openapi.json",
+        docs_url=None if settings.is_production else "/docs",
+        redoc_url=None if settings.is_production else "/redoc",
     )
 
     app.add_middleware(
@@ -173,6 +197,7 @@ def create_app() -> FastAPI:
     )
     app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(RequestSizeLimitMiddleware)
+    app.add_middleware(RequestLoggingMiddleware)
     app.add_exception_handler(Exception, sanitized_exception_handler)
 
     for router in (
@@ -191,7 +216,25 @@ def create_app() -> FastAPI:
 
     @app.get(f"{settings.API_PREFIX}/health", tags=["System"])
     def health():
-        return {"status": "ok", "app": settings.APP_NAME, "version": settings.APP_VERSION}
+        db_ok = True
+        try:
+            with database.engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+        except Exception:
+            db_ok = False
+        payload = {
+            "status": "ok" if db_ok else "degraded",
+            "database": "connected" if db_ok else "error",
+            "app": settings.APP_NAME,
+            "version": settings.APP_VERSION,
+        }
+        if not db_ok:
+            return JSONResponse(status_code=503, content=payload)
+        return payload
+
+    @app.get(f"{settings.API_PREFIX}/metrics", tags=["System"])
+    def metrics(admin: User = Depends(require_admin)):
+        return app_metrics.snapshot()
 
     return app
 

@@ -17,6 +17,7 @@ from app.services.attempt_service import (
     AttemptNotActiveError,
     NoAccessToAttemptError,
     QuestionNotInExamError,
+    ensure_answerable,
     get_answer_by_id_for_user,
     get_attempt_for_user,
     list_answers_for_attempt,
@@ -81,15 +82,17 @@ def update_answer(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Update an existing answer's text/source. Only the owner (or an admin)."""
+    """Update an existing answer's text/source. Only the owner (or an admin) while active."""
     try:
         assert_answer_length(payload.answer_text)
         answer = get_answer_by_id_for_user(db, current_user, answer_id)
         attempt = db.get(Attempt, answer.attempt_id)
-    except (AttemptError, ValueError) as exc:
-        if isinstance(exc, ValueError):
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-        _handle_attempt_exc(exc) if isinstance(exc, NoAccessToAttemptError) else None
+        if attempt is None:
+            raise AttemptNotFoundError("Attempt not found.")
+        ensure_answerable(attempt)
+    except AttemptError as exc:
+        _handle_attempt_exc(exc)
+    except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     answer.answer_text = payload.answer_text
     answer.answer_source = payload.answer_source

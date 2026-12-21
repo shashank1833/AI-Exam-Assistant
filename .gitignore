@@ -11,7 +11,7 @@ build/
 
 # environment / secrets
 .env
-**/data/*.db
+**/data/*.db*
 **/data/*.key
 
 # frontend

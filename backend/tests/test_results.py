@@ -144,14 +144,25 @@ def test_monitoring_events_flow(client, admin_headers, candidate_headers, sample
 
 
 def test_flagged_when_many_suspicious_events(client, admin_headers, candidate_headers, sample_exam):
+    from app.db import database
+    from app.db.models import MonitoringEvent
+
     exam_id = sample_exam["id"]
     attempt_id = client.post(f"/api/exams/{exam_id}/start", headers=candidate_headers).json()["id"]
-    for i in range(5):
-        client.post(
-            "/api/monitoring/events",
-            headers=candidate_headers,
-            json=[{"event_type": "WINDOW_FOCUS_LOST", "confidence": 0.9, "metadata": {}}],
-        )
+    db = database.SessionLocal()
+    try:
+        for _ in range(5):
+            db.add(
+                MonitoringEvent(
+                    attempt_id=attempt_id,
+                    event_type="NO_FACE",
+                    confidence=0.9,
+                    event_metadata={"source": "server", "verified": True},
+                )
+            )
+        db.commit()
+    finally:
+        db.close()
     q1, q2 = sample_exam["questions"]
     for qid in (q1["id"], q2["id"]):
         client.post(
@@ -163,4 +174,4 @@ def test_flagged_when_many_suspicious_events(client, admin_headers, candidate_he
     admin_view = client.get(f"/api/admin/results", headers=admin_headers).json()
     row = next(r for r in admin_view if r["attempt_id"] == attempt_id)
     assert row["suspicious_event_count"] >= 5
-    assert result["final_status"] in {"flagged", "completed"}
+    assert result["final_status"] == "flagged"

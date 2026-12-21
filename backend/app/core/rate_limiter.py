@@ -78,11 +78,12 @@ global_rate_limiter = SlidingWindowRateLimiter()
 
 
 def get_client_ip(request: Request) -> str:
-    """Extract client IP, taking into account X-Forwarded-For if behind a reverse proxy."""
-    forwarded = request.headers.get("X-Forwarded-For")
-    if forwarded:
-        # First IP is the original client IP
-        return forwarded.split(",")[0].strip()
+    """Extract client IP; only trust X-Forwarded-For when TRUST_PROXY_HEADERS is enabled."""
+    settings = get_settings()
+    if getattr(settings, "TRUST_PROXY_HEADERS", False):
+        forwarded = request.headers.get("X-Forwarded-For")
+        if forwarded:
+            return forwarded.split(",")[0].strip()
     if request.client and request.client.host:
         return request.client.host
     return "127.0.0.1"

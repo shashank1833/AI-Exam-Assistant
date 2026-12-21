@@ -5,6 +5,8 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, get_current_user, require_admin
+from app.core.logging import audit_event
+from app.core.rate_limiter import RateLimit
 from app.db.models import Evaluation, User
 from app.db.schemas import (
     EvaluationDetailResponse,
@@ -21,7 +23,11 @@ from app.services.evaluation_service import (
 router = APIRouter(tags=["Evaluation"])
 
 
-@router.post("/evaluation/answer", response_model=EvaluationResponse)
+@router.post(
+    "/evaluation/answer",
+    response_model=EvaluationResponse,
+    dependencies=[Depends(RateLimit(times=30, seconds=60, scope="evaluation:preview"))],
+)
 def score_answer(
     payload: EvaluationRequest,
     db: Session = Depends(get_db),
@@ -82,8 +88,18 @@ def override_score(
     evaluation = db.get(Evaluation, evaluation_id)
     if evaluation is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Evaluation not found.")
-    evaluation_service.override_evaluation(
-        db, evaluation, marks_awarded=payload.marks_awarded, note=payload.note
+    try:
+        evaluation_service.override_evaluation(
+            db, evaluation, marks_awarded=payload.marks_awarded, note=payload.note
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    audit_event(
+        "admin.evaluation.override",
+        actor_id=admin.id,
+        actor_email=admin.email,
+        target=f"evaluation:{evaluation_id}",
+        detail=f"marks={payload.marks_awarded}",
     )
     db.refresh(evaluation)
     return EvaluationDetailResponse.model_validate(evaluation)

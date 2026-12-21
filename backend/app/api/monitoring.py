@@ -20,9 +20,11 @@ from app.core.rate_limiter import RateLimit
 from app.db.models import MonitoringEvent, User
 from app.db.schemas import MonitoringEventCreate, MonitoringEventResponse
 from app.services.attempt_service import (
+    AttemptExpiredError,
     AttemptNotFoundError,
     AttemptNotActiveError,
     NoAccessToAttemptError,
+    ensure_answerable,
     get_attempt,
     get_attempt_for_user,
 )
@@ -69,6 +71,9 @@ def _b64_decode_frame(image_b64: str) -> "object":
     return frame
 
 
+CLIENT_REPORTABLE_EVENT_TYPES = {"WINDOW_FOCUS_LOST", "TAB_SWITCH", "FULLSCREEN_EXIT"}
+
+
 @router.post(
     "/frames",
     response_model=FrameResponse,
@@ -85,9 +90,11 @@ def analyze_frame(
             attempt = get_attempt_for_user(db, current_user, payload.attempt_id)
         else:
             attempt = _current_active_attempt(db, current_user)
+        if attempt is not None:
+            ensure_answerable(attempt)
     except AttemptNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-    except (NoAccessToAttemptError, AttemptNotActiveError) as exc:
+    except (NoAccessToAttemptError, AttemptNotActiveError, AttemptExpiredError) as exc:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     if attempt is None:
         raise HTTPException(
@@ -121,27 +128,45 @@ def analyze_frame(
     )
 
 
-@router.post("/events", response_model=list[MonitoringEventResponse])
+@router.post(
+    "/events",
+    response_model=list[MonitoringEventResponse],
+    dependencies=[Depends(RateLimit(times=30, seconds=60, scope="monitoring:events"))],
+)
 def report_events(
     events: list[MonitoringEventCreate],
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Log client-side events (e.g. WINDOW_FOCUS_LOST) against the active attempt."""
+    """Log unverified client-side events (e.g. WINDOW_FOCUS_LOST) against the active attempt."""
     attempt = _current_active_attempt(db, current_user)
     if attempt is None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="No active attempt available for monitoring events.",
         )
+    try:
+        ensure_answerable(attempt)
+    except (AttemptNotActiveError, AttemptExpiredError) as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
     stored: list[MonitoringEvent] = []
     for event in events:
+        if event.event_type not in CLIENT_REPORTABLE_EVENT_TYPES:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Unsupported client event type: {event.event_type}",
+            )
+        meta = dict(event.metadata or {})
+        meta["source"] = "client"
+        meta["verified"] = False
+        conf = max(0.0, min(1.0, float(event.confidence or 0.0)))
         row = MonitoringEvent(
             attempt_id=attempt.id,
             event_type=event.event_type,
-            confidence=event.confidence,
+            confidence=conf,
             timestamp=event.timestamp,
-            event_metadata=event.metadata or {},
+            event_metadata=meta,
         )
         db.add(row)
         stored.append(row)

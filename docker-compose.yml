@@ -5,6 +5,7 @@ services:
     environment:
       - ENVIRONMENT=development
       - DATABASE_URL=sqlite:///./data/exam_assistant.db
+      - FERNET_KEY_FILE=/app/data/fernet.key
       - SECRET_KEY=change-me-in-production
       - EMBEDDING_BACKEND=scikit          # offline fallback; see docs for sentence-transformers
       - SPEECH_PROVIDER=google

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from sqlalchemy.orm import Session
 
-from app.db.models import Exam, Question, User
+from app.db.models import Attempt, Exam, Question, User
 
 
 class ExamError(Exception):
@@ -16,6 +16,22 @@ class ExamNotFoundError(ExamError):
 
 class QuestionNotFoundError(ExamError):
     pass
+
+
+class ExamLockedError(ExamError):
+    pass
+
+
+def _ensure_no_active_attempts(db: Session, exam_id: int) -> None:
+    active = (
+        db.query(Attempt)
+        .filter(Attempt.exam_id == exam_id, Attempt.status == "in_progress")
+        .first()
+    )
+    if active is not None:
+        raise ExamLockedError(
+            "Cannot modify or delete an exam while candidates have in-progress attempts."
+        )
 
 
 def list_exams(db: Session) -> list[Exam]:
@@ -44,6 +60,7 @@ def create_exam(db: Session, *, admin: User, title, description, duration_minute
 
 
 def update_exam(db: Session, exam: Exam, *, data: dict) -> Exam:
+    _ensure_no_active_attempts(db, exam.id)
     for key, value in data.items():
         if value is not None:
             setattr(exam, key, value)
@@ -53,6 +70,7 @@ def update_exam(db: Session, exam: Exam, *, data: dict) -> Exam:
 
 
 def delete_exam(db: Session, exam: Exam) -> None:
+    _ensure_no_active_attempts(db, exam.id)
     db.delete(exam)
     db.commit()
 
@@ -65,6 +83,7 @@ def list_questions(db: Session, exam_id: int) -> list[Question]:
 def create_question(
     db: Session, *, exam: Exam, question_text, reference_answer, marks, question_type
 ) -> Question:
+    _ensure_no_active_attempts(db, exam.id)
     question = Question(
         question_text=question_text,
         reference_answer=reference_answer or "",
@@ -89,6 +108,7 @@ def get_question(db: Session, question_id: int) -> Question:
 
 
 def update_question(db: Session, question: Question, *, data: dict) -> Question:
+    _ensure_no_active_attempts(db, question.exam_id)
     for key, value in data.items():
         if value is not None:
             setattr(question, key, value)
@@ -99,6 +119,7 @@ def update_question(db: Session, question: Question, *, data: dict) -> Question:
 
 
 def delete_question(db: Session, question: Question) -> None:
+    _ensure_no_active_attempts(db, question.exam_id)
     exam = question.exam
     db.delete(question)
     db.commit()

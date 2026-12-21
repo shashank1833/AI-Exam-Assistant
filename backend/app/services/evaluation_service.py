@@ -120,6 +120,8 @@ class EvaluationService:
         override is reflected everywhere.
         """
         max_marks = evaluation.max_marks or 0.0
+        if marks_awarded > max_marks:
+            raise ValueError(f"marks_awarded ({marks_awarded}) cannot exceed max_marks ({max_marks}).")
         evaluation.marks_awarded = round(max(0.0, marks_awarded), 2)
         evaluation.final_score = round(evaluation.marks_awarded / max_marks, 4) if max_marks else 0.0
         evaluation.overridden = True

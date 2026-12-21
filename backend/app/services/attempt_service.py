@@ -45,7 +45,12 @@ def start_attempt(db: Session, *, user: User, exam: Exam) -> Attempt:
     )
     if active is not None:
         return active
-    attempt = Attempt(user_id=user.id, exam_id=exam.id, status="in_progress")
+    attempt = Attempt(
+        user_id=user.id,
+        exam_id=exam.id,
+        status="in_progress",
+        duration_minutes_snapshot=exam.duration_minutes,
+    )
     db.add(attempt)
     db.commit()
     db.refresh(attempt)

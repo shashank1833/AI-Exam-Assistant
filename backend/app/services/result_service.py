@@ -106,7 +106,15 @@ class ResultService:
                     }
                 )
 
-        suspicious_count = len(attempt.monitoring_events)
+        # Only server-verified monitoring events count toward automatic flagging;
+        # candidate-reported client events remain visible for examiner review.
+        verified_events = [
+            e
+            for e in attempt.monitoring_events
+            if (e.event_metadata or {}).get("source") != "client"
+            and (e.event_metadata or {}).get("verified", True) is not False
+        ]
+        suspicious_count = len(verified_events)
         threshold = get_settings().SUSPICIOUS_EVENT_THRESHOLD
         final_status = "flagged" if suspicious_count >= threshold else "completed"
         if evaluation_status == "in_review":

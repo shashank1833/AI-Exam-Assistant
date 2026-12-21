@@ -22,5 +22,5 @@ nltk>=3.9
 SpeechRecognition>=3.10
 
 # Computer vision
-# OpenCV 5 removed Haar cascades; keep 4.x for CascadeClassifier support.
-opencv-python>=4.8,<5
+# OpenCV 5 removed Haar cascades; keep 4.x headless for server/CI compatibility.
+opencv-python-headless>=4.8,<5

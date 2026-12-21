@@ -20,6 +20,7 @@ os.environ["LOG_LEVEL"] = "WARNING"
 os.environ["SECRET_KEY"] = "test-secret-key-32-bytes-minimum-security!!"
 os.environ["RATE_LIMIT_ENABLED"] = "false"
 os.environ.setdefault("FERNET_KEY", "")
+os.environ.setdefault("FERNET_KEY_FILE", str(Path(tempfile.mkdtemp()) / "fernet.key"))
 
 logging.disable(logging.CRITICAL)
 
